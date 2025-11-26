@@ -1,0 +1,24 @@
+{
+    "checkin_time_slots": [
+        {
+            "start": "08:00",
+            "end": "08:30",
+            "desc": "早班打卡"
+        },
+        {
+            "start": "12:00",
+            "end": "13:00",
+            "desc": "午休打卡"
+        },
+        {
+            "start": "17:00",
+            "end": "19:00",
+            "desc": "晚班打卡"
+        }
+    ],
+    "target_keywords": [
+        "签到"
+    ],
+    "ocr_interval": 1.0,
+    "confidence_threshold": 0.6
+}
