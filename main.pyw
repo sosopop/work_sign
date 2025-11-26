@@ -8,19 +8,17 @@ import threading
 import ctypes  # 引入 ctypes 以调用 Windows API
 from datetime import datetime
 from rapidocr_onnxruntime import RapidOCR
-
-# ================= 全局配置与常量 =================
-
-CONFIG_FILE = 'config.json'
+import argparse # 引入 argparse 以支持命令行参数
+import sys
 
 # ================= 工具类：配置加载 =================
 
-def load_config():
-    if not os.path.exists(CONFIG_FILE):
-        print(f"[ERROR] 找不到配置文件 {CONFIG_FILE}")
+def load_config(config_file):
+    if not os.path.exists(config_file):
+        print(f"[ERROR] 找不到配置文件 {config_file}")
         return None
     try:
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+        with open(config_file, 'r', encoding='utf-8') as f:
             cfg = json.load(f)
             print(f"[INIT] 配置文件加载成功: {cfg}")
             return cfg
@@ -141,8 +139,16 @@ def is_valid_checkin_time(ocr_dt, slot):
 # ================= 主程序 =================
 
 def main():
+    # 解析命令行参数
+    parser = argparse.ArgumentParser(description="自动签到检测程序")
+    parser.add_argument('-c', '--config', type=str, default='config.json', help='配置文件路径 (默认: config.json)')
+    args = parser.parse_args()
+
+    config_path = args.config
+    print(f"[INFO] 使用配置文件: {config_path}")
+
     # 1. 加载配置
-    config = load_config()
+    config = load_config(config_path)
     if not config: return
 
     slots = config.get('checkin_time_slots', [])
