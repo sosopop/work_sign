@@ -2,3 +2,5 @@ build/
 main.spec
 log.txt
 dist/
+__pycache__/main.cpython-313.pyc
+.claude/settings.local.json

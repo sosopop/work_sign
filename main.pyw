@@ -10,6 +10,8 @@ from datetime import datetime
 from rapidocr_onnxruntime import RapidOCR
 import argparse # 引入 argparse 以支持命令行参数
 import sys
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 # ================= 工具类：配置加载 =================
 
@@ -66,6 +68,56 @@ def enforce_window_restrictions(window_name):
                 ctypes.windll.user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
         except Exception as e:
             pass
+
+# ================= 手动触发 OCR：鼠标回调与按钮绘制 =================
+
+ocr_active = False
+ocr_start_time = 0
+button_rect = None
+
+def on_mouse_click(event, x, y, flags, param):
+    global ocr_active, ocr_start_time
+    if event == cv2.EVENT_LBUTTONDOWN and button_rect is not None:
+        x1, y1, x2, y2 = button_rect
+        if x1 <= x <= x2 and y1 <= y <= y2 and not ocr_active:
+            ocr_active = True
+            ocr_start_time = time.time()
+
+def draw_chinese_button(img, text, rect, bg_color=(0, 165, 255), text_color=(255, 255, 255)):
+    """在 OpenCV 图像上用 PIL 绘制带中文文字的按钮"""
+    x1, y1, x2, y2 = rect
+    cv2.rectangle(img, (x1, y1), (x2, y2), bg_color, -1)
+    cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), 2)
+
+    img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(img_pil)
+
+    font_paths = [
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+    ]
+    font = None
+    for fp in font_paths:
+        if os.path.exists(fp):
+            try:
+                font = ImageFont.truetype(fp, 28)
+                break
+            except Exception:
+                continue
+
+    if font is None:
+        font = ImageFont.load_default()
+
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    tx = x1 + (x2 - x1 - tw) // 2
+    ty = y1 + (y2 - y1 - th) // 2
+
+    draw.text((tx, ty), text, font=font, fill=text_color)
+    result = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
+    img[:] = result[:]
 
 # ================= 核心逻辑：时间处理 =================
 
@@ -139,6 +191,7 @@ def is_valid_checkin_time(ocr_dt, slot):
 # ================= 主程序 =================
 
 def main():
+    global ocr_active, ocr_start_time, button_rect
     # 解析命令行参数
     parser = argparse.ArgumentParser(description="自动签到检测程序")
     parser.add_argument('-c', '--config', type=str, default='config.json', help='配置文件路径 (默认: config.json)')
@@ -153,7 +206,6 @@ def main():
 
     slots = config.get('checkin_time_slots', [])
     target_keywords = set(config.get('target_keywords', []))
-    ocr_interval = config.get('ocr_interval', 1.0)
     
     # 2. 初始化 OCR
     print("[INIT] 正在初始化 RapidOCR 模型...")
@@ -162,7 +214,6 @@ def main():
 
     # 状态变量
     cap = None
-    last_ocr_time = 0
     
     # 记录已完成打卡的时间段
     processed_slots = set()
@@ -213,49 +264,68 @@ def main():
                         time.sleep(5)
                         continue
                     
-                    # 创建窗口并命名
+                    # 创建窗口并绑定鼠标回调
                     cv2.namedWindow('Auto Check-in', cv2.WINDOW_NORMAL)
-                    last_ocr_time = time.time()
+                    cv2.setMouseCallback('Auto Check-in', on_mouse_click)
 
                 ret, frame = cap.read()
                 if not ret:
                     print("[ERROR] 视频流中断")
                     break
 
-                current_sys_time = time.time()
-                
-                # UI 显示
-                ui_color = (0, 165, 255) # 橙色
-                ui_text = f"Scanning... [{active_slot['start']}-{active_slot['end']}]"
-                
-                # ---------------- OCR 识别逻辑 ----------------
-                if current_sys_time - last_ocr_time >= ocr_interval:
+                # UI 顶部状态文字
+                ui_color = (0, 165, 255)
+                ui_text = f"Click button to scan [{active_slot['start']}-{active_slot['end']}]"
+
+                # 计算按钮位置
+                fh, fw = frame.shape[:2]
+                bw, bh = 200, 56
+                bx1 = fw // 2 - bw // 2
+                by1 = fh - 90
+                bx2 = bx1 + bw
+                by2 = by1 + bh
+                button_rect = (bx1, by1, bx2, by2)
+
+                # 确定按钮文字及是否执行 OCR
+                should_ocr = False
+                if ocr_active:
+                    elapsed = time.time() - ocr_start_time
+                    remaining = max(0, 30 - int(elapsed))
+                    if remaining > 0:
+                        button_text = f"正在识别 ({remaining}s)"
+                        should_ocr = True
+                    else:
+                        ocr_active = False
+                        button_text = "点击识别"
+                else:
+                    button_text = "点击识别"
+
+                draw_chinese_button(frame, button_text, button_rect)
+
+                # ---------------- 自动连续 OCR 识别逻辑 ----------------
+                if should_ocr:
                     print(f"\n>>> [OCR CHECK] {datetime.now().strftime('%H:%M:%S')} <<<")
-                    
+
                     result, elapse = ocr(frame)
-                    
+
                     if result:
                         found_keywords = set()
                         found_valid_time = False
                         ocr_time_str = None
-                        
+
                         for line in result:
-                            # print(line) # 调试时可打开
                             block_text = line[1]
-                            # 1. 找关键词
                             for kw in target_keywords:
                                 if kw in block_text:
                                     found_keywords.add(kw)
-                            
-                            # 2. 找时间 (返回 datetime 对象)
+
                             extracted_dt, raw_match = parse_ocr_time(block_text)
                             if extracted_dt:
                                 print(f"     [TIME] 发现时间: {raw_match} -> {extracted_dt}")
-                                # 校验：必须是今天 + 必须在时间段内
                                 if is_valid_checkin_time(extracted_dt, active_slot):
                                     found_valid_time = True
                                     ocr_time_str = extracted_dt.strftime("%Y-%m-%d %H:%M")
-                        
+
                         missing_kws = target_keywords - found_keywords
                         print(f"[RESULT] 关键词: {len(found_keywords)}/{len(target_keywords)}, 时间有效: {found_valid_time}")
 
@@ -264,29 +334,25 @@ def main():
                             print("\n" + "★"*30)
                             print(f"★ 打卡成功! 系统判定时间: {ocr_time_str}")
                             print("★"*30 + "\n")
-                            
-                            # 显示成功 UI
+
                             cv2.putText(frame, "SUCCESS!", (50, 150), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 4)
                             cv2.putText(frame, f"Time: {ocr_time_str}", (50, 220), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
                             cv2.imshow('Auto Check-in', frame)
-                            
+
                             enforce_window_restrictions('Auto Check-in')
-                            
-                            cv2.waitKey(3000) 
-                            
-                            # 标记该时段为已完成
+
+                            cv2.waitKey(3000)
+
+                            ocr_active = False
                             processed_slots.add(current_slot_key)
                             print(f"[INFO] 本时段 {active_slot['start']} 已标记完成，准备关闭摄像头。")
-                        
-                    last_ocr_time = time.time()
 
                 # 画面显示更新
                 cv2.putText(frame, ui_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, ui_color, 2)
                 cv2.imshow('Auto Check-in', frame)
 
-                # --- 强制窗口策略 ---
                 enforce_window_restrictions('Auto Check-in')
-                
+
                 if cv2.waitKey(1) & 0xFF == ord('q'):
                     print("[INFO] 用户通过 'q' 键退出")
                     break
