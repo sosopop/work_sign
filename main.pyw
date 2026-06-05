@@ -75,13 +75,17 @@ ocr_active = False
 ocr_start_time = 0
 button_rect = None
 
-def on_mouse_click(event, x, y, flags, param):
+def start_ocr():
     global ocr_active, ocr_start_time
+    if not ocr_active:
+        ocr_active = True
+        ocr_start_time = time.time()
+
+def on_mouse_click(event, x, y, flags, param):
     if event == cv2.EVENT_LBUTTONDOWN and button_rect is not None:
         x1, y1, x2, y2 = button_rect
-        if x1 <= x <= x2 and y1 <= y <= y2 and not ocr_active:
-            ocr_active = True
-            ocr_start_time = time.time()
+        if x1 <= x <= x2 and y1 <= y <= y2:
+            start_ocr()
 
 def draw_chinese_button(img, text, rect, bg_color=(0, 165, 255), text_color=(255, 255, 255)):
     """在 OpenCV 图像上用 PIL 绘制带中文文字的按钮"""
@@ -275,7 +279,7 @@ def main():
 
                 # UI 顶部状态文字
                 ui_color = (0, 165, 255)
-                ui_text = f"Click button to scan [{active_slot['start']}-{active_slot['end']}]"
+                ui_text = f"Click button or press Space to scan [{active_slot['start']}-{active_slot['end']}]"
 
                 # 计算按钮位置
                 fh, fw = frame.shape[:2]
@@ -353,7 +357,10 @@ def main():
 
                 enforce_window_restrictions('Auto Check-in')
 
-                if cv2.waitKey(1) & 0xFF == ord('q'):
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord(' '):
+                    start_ocr()
+                elif key == ord('q'):
                     print("[INFO] 用户通过 'q' 键退出")
                     break
             
